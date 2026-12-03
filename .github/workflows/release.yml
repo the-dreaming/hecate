@@ -48,6 +48,14 @@ jobs:
           npm test
           ./scripts/version_test.sh
 
+      - name: Require an untagged release commit
+        run: |
+          set -euo pipefail
+          if git tag --points-at "$GITHUB_SHA" --list 'v[0-9]*' | grep -q .; then
+            echo 'This commit already has a version tag; release a new commit instead.' >&2
+            exit 1
+          fi
+
       - name: Select version
         id: version
         env:
@@ -136,3 +144,6 @@ jobs:
 
       - name: Publish GitHub Release
         run: gh release create "$VERSION" artifacts/* --verify-tag --generate-notes --title "Hecate $VERSION"
+
+      - name: Advance latest channel
+        run: git push origin "$(git rev-parse "refs/tags/$VERSION^{commit}"):refs/heads/latest"
