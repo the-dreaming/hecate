@@ -1,26 +1,20 @@
 # Hecate
 
-A Pi package that registers the `hecate/auto` virtual model. It classifies each request locally and selects one of the configured physical models for quick, balanced, or complex work.
+A Pi package that registers the `hecate/auto` virtual model. It uses a local Laya classifier to route requests to configured models for quick, balanced, or complex work.
 
 **Reference:** Hecate is an ancient, primordial triple goddess who manifests as three women representing the Maiden, the Mother, and the Crone. They are who embodies fate, magic, crossroads, and the inescapable consequences of human and immortal choices.
 
 ## Installation
 
-Install a specific release from GitHub (recommended for reproducible installations):
+Install a tagged GitHub release that includes the Hecate helper (for example, `v0.2.0` once published):
 
 ```sh
-pi install git:github.com/the-dreaming/hecate@v0.1.0
+pi install git:github.com/the-dreaming/hecate@v0.2.0
 ```
 
-Replace `v0.1.0` with an existing release tag. Pinned tags do not advance automatically; install a newer tag to upgrade.
+Tagged releases keep the extension and its helper on matching versions. Run `pi list` to inspect installed packages. Pinned tags do not advance automatically; install a newer tag and rerun setup to upgrade.
 
-Alternatively, install without a tag to follow the repository's default reference:
-
-```sh
-pi install git:github.com/the-dreaming/hecate
-```
-
-Run `pi list` to inspect installed packages and `pi update --extensions` to update unpinned Git-based packages.
+The helper is published for macOS and Linux on ARM64 and x64. The Linux builds target Ubuntu 24.04. No Go installation or C/C++ toolchain is needed to use a release.
 
 In an already-open Pi session, run `/reload`. Then:
 
@@ -34,18 +28,20 @@ In an already-open Pi session, run `/reload`. Then:
 Remove the GitHub package from Pi using the same source used to install it. For example, for the pinned release above:
 
 ```sh
-pi remove git:github.com/the-dreaming/hecate@v0.1.0
+pi remove git:github.com/the-dreaming/hecate@v0.2.0
 ```
 
 Use `pi list` to find the configured source if needed.
 
-This does not delete the configuration saved in `<agent-dir>/hecate.json`. Remove the configuration separately if desired. Run `/reload` in any open Pi session after uninstalling.
+This does not delete `<agent-dir>/hecate.json` or the helper and model cache in `<agent-dir>/hecate/`. Remove those files separately if desired. Run `/reload` in any open Pi session after uninstalling.
 
 ## Setup
 
-`/hecate setup` lists physical models available and authenticated in Pi. If more than one provider is available, it asks you to choose **one**; Hecate does not automatically mix providers. It then suggests a model for each tier. Accept the suggestions or choose all three models manually. Before saving, the command asks for confirmation and shows which models may receive the conversation history. Canceling at any step preserves the previous configuration.
+`/hecate setup` first asks for permission to prepare Hecate. If needed, it downloads the platform-specific helper from the matching Hecate release and verifies it against `checksums.txt` before execution. Hecate then downloads the English Laya Q8_0 model from Hugging Face (about 429 MiB) and verifies its pinned SHA-256 checksum. Cached files are reused, and `/hecate on` does not download them.
 
-Suggestions are heuristic, based on name indicators (such as `mini`, `flash`, `sonnet`, `pro`, `opus`, `luna`, `terra`, `sol`), reasoning support, context window, and catalog pricing when comparable. Unknown names can still be selected. **This is not a benchmark or a guarantee of quality, price, or actual access**; review suggestions, especially for unrecognized providers and models. Zero or unknown cost values are not treated as confirmed free pricing. If only one model is available, it can serve all three tiers.
+Once Hecate is ready, choose **one** authenticated provider. Hecate suggests a model for each tier using local catalog data: model IDs, reasoning support, context windows, and listed prices. The recommendations are not benchmarks; review them, then accept them or choose models manually. If Hecate cannot suggest a model, setup offers manual selection. A single available model can serve all three tiers.
+
+Before saving, setup shows which models may receive the conversation history. Canceling or failing setup preserves the previous configuration, though downloaded files stay cached.
 
 Configuration is stored in `<agent-dir>/hecate.json`, usually `~/.pi/agent/hecate.json`, and is shared across projects. `PI_CODING_AGENT_DIR` and `--agent-dir` follow Pi's own directory resolution. The file contains model identifiers, not credentials. Catalog or authentication changes can make a model unavailable; run `/hecate setup` again to update your selections.
 
@@ -55,29 +51,24 @@ After setup, choose how to activate it:
 
 - **Current session:** run `/hecate on` to select `hecate/auto` with the `medium` thinking level.
 - **Default for new sessions:** choose `hecate/auto` in `/model` and press Ctrl+S. Resumed sessions restore their previous selection.
-- **For a specific session:** run `pi --model hecate/auto --thinking medium`. This does not change the default.
+- **For a specific session:** run `pi --model hecate/auto`. This does not change the default.
 
 ## Routing
 
-Request classification is local and makes no extra API calls:
+Hecate passes only the latest user text to the local helper, not the full transcript, tools, or images. Hecate answers two separate questions: whether the request asks for high-impact work (such as work affecting production, access control, sensitive data, or money), and how much effort it requires (`quick`, `balanced`, or `deep`). Hecate selects `deep` for high-impact work; otherwise it uses the workload tier. Inputs beyond Laya's 512-token budget default to `deep`. Requests without text start at `balanced`.
 
-- `quick`: greetings and some short translation or summarization requests.
-- `balanced`: tasks that do not match the other rules.
-- `deep`: security, architecture, migration, concurrency, repeated failures, or long requests.
-- Short follow-ups such as “continue” preserve the previous tier when available.
-
-`/thinking` sets the virtual model's preference: `low` favors speed but does not downgrade recognized high-risk tasks; `medium` applies the rules; `high` favors complex work. The requested physical effort is `low`, `medium`, or `high` according to the selected tier; Pi adjusts it to the physical model's supported levels.
+The physical thinking effort is `low`, `medium`, or `high` according to the dispatched tier; Pi adjusts it to the physical model's supported levels. The virtual model offers only `medium` (automatic routing).
 
 During tool calls and ordinary retries, Hecate keeps the same model and effort. On retries actually performed by Pi, recognized usage-limit, availability, and context errors may switch to another of the three configured choices. No additional attempts are created. Hecate uses the full provider and model identity to avoid retrying failed candidates.
 
 Hecate accounts for images and Pi's context estimate, preferring configured models that can fit the conversation with a 15% and 16,000-token margin. If none fit, Pi remains responsible for compaction. If no configured model is authenticated or image-compatible, Hecate reports an error; it never sends the conversation history to a model outside the configuration.
 
-Classification is approximate and limited to Portuguese and English words and patterns. Model names do not guarantee speed or capability. Hecate does not check real-time prices or enforce spending limits. Model changes may invalidate cache. Pi's footer shows the selected physical model, and `/session` displays usage by model.
+The classifier can miss consequential tasks or misjudge workload, especially when the request is implicit, depends on earlier turns, or is not in English. Impact detection guides model routing; it is not a safety or access control. The helper runs locally, stays loaded for the session, and does not call a classification API. If the helper is unavailable or inference fails, Hecate reports an error rather than reverting to keyword rules. Model names do not guarantee speed or capability. Hecate does not check real-time prices or enforce spending limits. Model changes may invalidate cache. Pi's footer shows the selected physical model, and `/session` displays usage by model.
 
 ## Commands
 
 ```text
-/hecate setup          suggest, review, and save models
+/hecate setup          configure models and prepare the local classifier
 /hecate on             select hecate/auto for this session
 /hecate models         show selections and availability
 /hecate status         show the latest decision since load
@@ -88,15 +79,21 @@ Classification is approximate and limited to Portuguese and English words and pa
 
 ## Releases
 
-Run the **Release** GitHub Actions workflow on `main` to publish a stable release. The first release requires the `explicit` option and a version such as `v0.1.0`; subsequent releases may use `patch`, `minor`, or an explicit higher version. The workflow runs tests, creates an annotated Git tag, and publishes a GitHub release. Git tags are the release version source; `package.json` remains at `0.0.0`.
+Run the **Release** GitHub Actions workflow on `main` to publish a stable release. The first release requires the `explicit` option and a version such as `v0.1.0`; subsequent releases may use `patch`, `minor`, or an explicit higher version. The workflow runs tests, builds platform-specific Hecate helpers, generates `checksums.txt`, creates an annotated Git tag, and publishes the binaries with the GitHub release. Git tags are the release version source; `package.json` remains at `0.0.0`.
 
 ## Development
 
-Requires Node.js with native TypeScript execution support (Node 22.18+). No additional test dependencies are needed:
+Node.js 22.18+ runs the TypeScript tests without additional dependencies:
 
 ```sh
 npm test
-pi --no-extensions -e ./index.ts --list-models hecate
 ```
 
-The package does not install copies of Pi libraries; they are provided by the host. Code is organized into `configuration.ts` (persistence and suggestions), `setup.ts` (interaction), `policy.ts` (classification and routing), and `index.ts` (Pi integration).
+To run the extension from an untagged checkout, build the helper with Go 1.25.5+, Git, Make, CMake, a C/C++ compiler, and pkg-config. Then start Pi with the helper path and run `/hecate setup`:
+
+```sh
+bash scripts/build-bridge.sh
+HECATE_DECIDER_PATH="$PWD/dist/hecate-decider" pi --no-extensions -e ./index.ts
+```
+
+The development override runs the specified local executable instead of downloading a release asset. To include the real-model tests in the build, set `HECATE_TEST_MODEL_DIR` to a prepared model cache (for example, `~/.pi/agent/hecate/models` with the default Pi agent directory).

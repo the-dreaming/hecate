@@ -1,22 +1,18 @@
-import { join } from "node:path";
+import { mkdir } from "node:fs/promises";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { getAgentDir, type ExtensionAPI, type ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
+import { resolveBridgeInstall } from "./bridge-install.ts";
 import { createFileConfigurationStore, type ConfigurationStore } from "./configuration.ts";
+import { createHecateDecider } from "./decider.ts";
 import { assess, chooseRoute, type RouterState } from "./policy.ts";
 import { describeConfiguration, runSetup } from "./setup.ts";
 
-const USAGE = "/hecate setup | on | status | models | test <pedido>";
+const USAGE = "/hecate setup | on | status | models | test <request>";
 
 function notify(context: ExtensionCommandContext, message: string, type: "info" | "error" = "info"): void {
   if (context.hasUI) context.ui.notify(message, type);
   else console.log(message);
-}
-
-async function activate(pi: ExtensionAPI, context: ExtensionCommandContext, store: ConfigurationStore): Promise<void> {
-  if (!await store.load()) throw new Error("Configure primeiro com /hecate setup.");
-  const model = context.modelRegistry.find("hecate", "auto");
-  if (!model || !await pi.setModel(model)) throw new Error("hecate/auto is unavailable. Run /reload.");
-  pi.setThinkingLevel("medium");
-  notify(context, "hecate/auto enabled. /thinking: low = efficiency; medium = automatic; high = quality.");
 }
 
 async function showModels(context: ExtensionCommandContext, store: ConfigurationStore): Promise<void> {
@@ -33,19 +29,78 @@ async function showModels(context: ExtensionCommandContext, store: Configuration
 }
 
 export default function (pi: ExtensionAPI): void {
-  const store = createFileConfigurationStore(join(getAgentDir(), "hecate.json"));
+  const agentDir = getAgentDir();
+  const store = createFileConfigurationStore(join(agentDir, "hecate.json"));
+  const packageDir = dirname(fileURLToPath(import.meta.url));
+  const dataDir = join(agentDir, "hecate");
+  const modelDir = join(dataDir, "models");
+  const session = new AbortController();
+  const bridge = () => resolveBridgeInstall(packageDir, dataDir);
+  const executable = async () => {
+    const installation = await bridge();
+    if (!await installation.installed()) throw new Error("Hecate helper not installed. Run /hecate setup.");
+    return installation.executable;
+  };
+  const decider = createHecateDecider(executable, modelDir);
   let lastRoute: string | undefined;
+
+  async function prepareDecider(context: ExtensionCommandContext): Promise<boolean> {
+    const installation = await bridge();
+    const installed = await installation.installed();
+    if (!installed && !installation.assetUrl) throw new Error("HECATE_DECIDER_PATH does not point to an executable.");
+    const source = installed ? "Reuse the local helper." : `Download the helper from ${installation.assetUrl} and verify its SHA-256 checksum.`;
+    const model = "Hecate may download the Laya model (~429 MiB) from Hugging Face and verify its pinned SHA-256 checksum.";
+    if (!await context.ui.confirm("Prepare the local Hecate classifier?", `${source}\n\n${model}`)) return false;
+    session.signal.throwIfAborted();
+    if (!installed) {
+      notify(context, "Downloading and verifying the Hecate helper…");
+      await installation.install(session.signal);
+    }
+    await mkdir(modelDir, { recursive: true, mode: 0o700 });
+    notify(context, "Preparing the Laya model. The first download may take a few minutes…");
+    return true;
+  }
+
+  async function configure(context: ExtensionCommandContext): Promise<void> {
+    const setupDecider = createHecateDecider(executable, modelDir, true);
+    try {
+      await runSetup(context, store, {
+        async prepare() {
+          if (!await prepareDecider(context)) return false;
+          await setupDecider.decide("Hello!", session.signal, 15 * 60_000);
+          return true;
+        },
+        recommend: models => setupDecider.recommend(models, session.signal),
+      });
+    } finally {
+      setupDecider.close();
+    }
+  }
+
+  pi.on("session_shutdown", () => {
+    session.abort();
+    decider.close();
+  });
+
+  async function enable(context: ExtensionCommandContext): Promise<void> {
+    if (!await store.load()) throw new Error("Run /hecate setup first.");
+    await decider.decide("Hello!", session.signal);
+    const model = context.modelRegistry.find("hecate", "auto");
+    if (!model || !await pi.setModel(model)) throw new Error("hecate/auto is unavailable. Run /reload.");
+    pi.setThinkingLevel("medium");
+    notify(context, "hecate/auto enabled. Hecate will classify new requests locally.");
+  }
 
   pi.registerVirtualModel<RouterState>({
     provider: "hecate",
     id: "auto",
     name: "Hecate Auto",
-    thinkingLevels: ["low", "medium", "high"],
+    thinkingLevels: ["medium"],
     input: ["text", "image"],
     async route(request, context) {
       const configuration = await store.load();
       if (!configuration) throw new Error("hecate/auto is not configured. Run /hecate setup.");
-      const route = chooseRoute(request, context, configuration);
+      const route = await chooseRoute(request, context, configuration, decider);
       if (request.reason !== "direct") {
         const reason = route.state?.why ?? "continuing with the same model";
         lastRoute = `${route.model.provider}/${route.model.id} · ${route.thinkingLevel}\nReason: ${reason}`;
@@ -60,15 +115,22 @@ export default function (pi: ExtensionAPI): void {
   });
 
   pi.registerCommand("hecate", {
-    description: "Configurar e inspecionar o roteador inteligente",
+    description: "Configure and inspect Hecate-backed model routing",
     async handler(args, context) {
       const [action = "status", ...words] = args.trim().split(/\s+/).filter(Boolean);
       try {
-        if (action === "setup") return await runSetup(context, store);
-        if (action === "on") return await activate(pi, context, store);
+        if (action === "setup") return await configure(context);
+        if (action === "on") {
+          try {
+            return await enable(context);
+          } catch (error) {
+            decider.close();
+            throw error;
+          }
+        }
         if (action === "models") return await showModels(context, store);
         if (action === "test" && words.length) {
-          const result = assess(words.join(" "), context.thinkingLevel);
+          const result = await assess(words.join(" "), decider, session.signal);
           return notify(context, `Preview: ${result.tier}\nReason: ${result.why}\nNo API call; actual routing also considers configuration, context, and images.`);
         }
         if (action === "status") {
