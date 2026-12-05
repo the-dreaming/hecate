@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"strings"
 	"testing"
@@ -10,12 +11,22 @@ import (
 	"github.com/the-dreaming/lucien/model"
 )
 
+func TestInputLimitFallback(t *testing.T) {
+	engine := decisionFunc(func(context.Context, model.DecisionRequest) (model.DecisionResult, error) {
+		return model.DecisionResult{}, fmt.Errorf("classify: %w", fmt.Errorf("decision input exceeds %d token budget", decisionContextSize))
+	})
+	if got := decide(context.Background(), engine, "long request"); got.Error != "input_too_long" {
+		t.Fatalf("expected input_too_long, got %+v", got)
+	}
+}
+
 func TestLayaRouting(t *testing.T) {
 	directory := os.Getenv("HECATE_TEST_MODEL_DIR")
 	if directory == "" {
 		t.Skip("set HECATE_TEST_MODEL_DIR to a prepared Laya model cache")
 	}
 	cfg := config.DefaultDecisionConfig()
+	cfg.ContextSize = decisionContextSize
 	if err := verifyCachedModel(directory, cfg); err != nil {
 		t.Fatal(err)
 	}
@@ -49,7 +60,11 @@ func TestLayaRouting(t *testing.T) {
 			}
 		})
 	}
-	got := decide(ctx, engine, strings.Repeat("hello ", 600))
+	withinBudget := decide(ctx, engine, strings.Repeat("hello ", 600))
+	if withinBudget.Error != "" {
+		t.Fatalf("expected input below the new limit to be classified, got %+v", withinBudget)
+	}
+	got := decide(ctx, engine, strings.Repeat("hello ", 1500))
 	if got.Error != "input_too_long" {
 		t.Fatalf("expected input_too_long, got %+v", got)
 	}

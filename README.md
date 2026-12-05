@@ -66,7 +66,7 @@ After setup, choose how to activate it:
 
 ## Routing
 
-Hecate passes only the latest user text to the local helper, not the full transcript, tools, or images. Hecate answers two separate questions: whether the request asks for high-impact work (such as work affecting production, access control, sensitive data, or money), and how much effort it requires (`quick`, `balanced`, or `deep`). Hecate selects `deep` for high-impact work; otherwise it uses the workload tier. Inputs beyond Laya's 512-token budget default to `deep`. Requests without text start at `balanced`.
+Hecate passes only the latest user text to the local helper, not the full transcript, tools, or images. Hecate answers two separate questions: whether the request asks for high-impact work (such as work affecting production, access control, sensitive data, or money), and how much effort it requires (`quick`, `balanced`, or `deep`). Hecate selects `deep` for high-impact work; otherwise it uses the workload tier. The local classifier uses a 1,024-token total context, including its questions and special tokens; longer inputs default to `deep`. This is a conservative initial ceiling, not a guarantee of accuracy, and longer inputs can be slower and harder to classify reliably. Requests without text start at `balanced`.
 
 The physical thinking effort is `low`, `medium`, or `high` according to the dispatched tier; Pi adjusts it to the physical model's supported levels. The virtual model offers only `medium` (automatic routing).
 

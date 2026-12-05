@@ -18,6 +18,8 @@ import (
 	"github.com/the-dreaming/lucien/model"
 )
 
+const decisionContextSize = 1024
+
 type request struct {
 	Operation string         `json:"operation"`
 	Text      string         `json:"text"`
@@ -66,7 +68,7 @@ func decide(ctx context.Context, engine model.Decider, text string) response {
 	result, err := engine.Decide(ctx, model.DecisionRequest{State: text, Questions: routingQuestions})
 	if err != nil {
 		for cause := err; cause != nil; cause = errors.Unwrap(cause) {
-			if cause.Error() == "decision input exceeds 512 token budget" {
+			if cause.Error() == fmt.Sprintf("decision input exceeds %d token budget", decisionContextSize) {
 				return response{Error: "input_too_long"}
 			}
 		}
@@ -114,6 +116,7 @@ func main() {
 	}
 	directory := os.Args[1]
 	cfg := config.DefaultDecisionConfig()
+	cfg.ContextSize = decisionContextSize
 	if !allowDownload {
 		if err := verifyCachedModel(directory, cfg); err != nil {
 			fmt.Fprintln(os.Stderr, "Laya model cache is not ready:", err)
