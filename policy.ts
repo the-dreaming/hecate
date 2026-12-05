@@ -6,6 +6,7 @@ import type { Decider } from "./decider.ts";
 export interface RouterState {
   tier: Tier;
   why: string;
+  decisionMs?: number;
   excluded: string[];
 }
 
@@ -17,6 +18,7 @@ export interface RoutingContext {
 export interface Assessment {
   tier: Tier;
   why: string;
+  decisionMs?: number;
 }
 
 type RoutingRequest = ModelRouteRequest<RouterState>;
@@ -25,12 +27,14 @@ const RETRY_PATTERN = /429|rate.?limit|overload|capacity|503|502|504|temporar|ti
 
 export async function assess(text: string, decider: Decider, signal?: AbortSignal): Promise<Assessment> {
   signal?.throwIfAborted();
-  if (!text.trim()) return { tier: "balanced", why: "no text to classify" };
+  if (!text.trim()) return { tier: "balanced", why: "no text to classify", decisionMs: 0 };
+  const started = performance.now();
   const result = await decider.decide(text, signal);
+  const decisionMs = Math.round(performance.now() - started);
   signal?.throwIfAborted();
-  if ("tooLong" in result) return { tier: "deep", why: "request exceeds Hecate's input limit" };
-  if (result.highImpact) return { tier: "deep", why: "Hecate identified a high-impact task" };
-  return { tier: result.tier, why: "Hecate classified the workload" };
+  if ("tooLong" in result) return { tier: "deep", why: "request exceeds Hecate's input limit", decisionMs };
+  if (result.highImpact) return { tier: "deep", why: "Hecate identified a high-impact task", decisionMs };
+  return { tier: result.tier, why: "Hecate classified the workload", decisionMs };
 }
 
 function lastUserText(messages: readonly Message[]): string {
@@ -124,5 +128,9 @@ export async function chooseRoute(
   const why = assessment.why + (compatible.contextFiltered ? "; checked context window" : "") +
     (selection.warm ? "; reusing the previous model" : "");
   const thinkingLevel = selection.tier === "quick" ? "low" : selection.tier === "deep" ? "high" : "medium";
-  return { model: selection.model, thinkingLevel, state: { tier: selection.tier, why, excluded } };
+  return {
+    model: selection.model,
+    thinkingLevel,
+    state: { tier: selection.tier, why, decisionMs: assessment.decisionMs, excluded },
+  };
 }

@@ -103,8 +103,9 @@ export default function (pi: ExtensionAPI): void {
       const route = await chooseRoute(request, context, configuration, decider);
       if (request.reason !== "direct") {
         const reason = route.state?.why ?? "continuing with the same model";
-        lastRoute = `${route.model.provider}/${route.model.id} · ${route.thinkingLevel}\nReason: ${reason}`;
-        if (context.hasUI) context.ui.setStatus("hecate", `hecate: ${route.state?.tier ?? "continuation"}`);
+        const duration = route.state?.decisionMs === undefined ? "" : ` · ${route.state.decisionMs} ms`;
+        lastRoute = `${route.model.provider}/${route.model.id} · ${route.thinkingLevel}${duration}\nReason: ${reason}`;
+        if (context.hasUI) context.ui.setStatus("hecate", `hecate: ${route.state?.tier ?? "continuation"}${duration}`);
       }
       return route;
     },
@@ -131,7 +132,7 @@ export default function (pi: ExtensionAPI): void {
         if (action === "models") return await showModels(context, store);
         if (action === "test" && words.length) {
           const result = await assess(words.join(" "), decider, session.signal);
-          return notify(context, `Preview: ${result.tier}\nReason: ${result.why}\nNo API call; actual routing also considers configuration, context, and images.`);
+          return notify(context, `Preview: ${result.tier}\nReason: ${result.why}\nDecision time: ${result.decisionMs} ms\nNo API call; actual routing also considers configuration, context, and images.`);
         }
         if (action === "status") {
           return notify(context, `Selection: ${context.model?.provider}/${context.model?.id}\n${lastRoute ?? "No routing decisions observed since load."}\n${USAGE}`);

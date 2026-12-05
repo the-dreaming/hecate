@@ -86,7 +86,7 @@ The classifier can miss consequential tasks or misjudge workload, especially whe
 /hecate test <request> preview local classification
 ```
 
-`test` does not call the API or simulate context, availability, or images. `status` reports only the loaded instance; persisted session responses identify the physical models actually used.
+`test` shows the local decision time and does not call the API or simulate context, availability, or images. The footer and `status` show the most recent classification time when available; this includes waiting for the local helper but excludes the physical model's response. `status` reports only the loaded instance; persisted session responses identify the physical models actually used.
 
 ## Releases
 

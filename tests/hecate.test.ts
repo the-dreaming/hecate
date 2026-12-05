@@ -38,6 +38,17 @@ test("uses Hecate's workload tier unless the independent impact decision overrid
   assert.equal((await assess("  ", noDecision)).tier, "balanced");
 });
 
+test("records decision time for classification", async () => {
+  const assessed = await assess("Hello", { async decide() {
+    await new Promise(resolve => setTimeout(resolve, 25));
+    return { highImpact: false, tier: "quick" };
+  } });
+  assert.ok(assessed.decisionMs >= 20);
+  assert.equal((await assess(" ", noDecision)).decisionMs, 0);
+  const first = await route(request("Hello"), quick);
+  assert.equal(typeof first.state.decisionMs, "number");
+});
+
 test("does not fall back to keyword inference if Hecate fails", async () => {
   const failure = new Error("helper unavailable");
   await assert.rejects(route(request("Hello"), { async decide() { throw failure; } }), failure);
