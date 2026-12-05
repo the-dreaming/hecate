@@ -16,15 +16,27 @@ export interface BridgeInstall {
   install(signal?: AbortSignal): Promise<void>;
 }
 
+const RELEASE_TAG = /^v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
+
 export async function releaseTag(packageDirectory: string): Promise<string> {
-  const { stdout } = await git("git", ["describe", "--tags", "--exact-match", "--match", "v[0-9]*", "HEAD"], {
+  const local = await git("git", ["describe", "--tags", "--exact-match", "--match", "v[0-9]*", "HEAD"], {
     cwd: packageDirectory, timeout: 5_000,
   }).catch(() => ({ stdout: "" }));
-  const tag = stdout.trim();
-  if (!/^v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.test(tag)) {
-    throw new Error("No release tag found for this Hecate checkout. Install a tagged GitHub release with a Hecate helper.");
+  const localTag = local.stdout.trim();
+  if (RELEASE_TAG.test(localTag)) return localTag;
+
+  // Pi's branch installs may omit tag objects even when the branch points at a release commit.
+  const head = (await git("git", ["rev-parse", "HEAD"], {
+    cwd: packageDirectory, timeout: 5_000,
+  })).stdout.trim();
+  const remote = await git("git", ["ls-remote", "--tags", "origin"], {
+    cwd: packageDirectory, timeout: 15_000,
+  }).catch(() => ({ stdout: "" }));
+  for (const line of remote.stdout.split(/\r?\n/)) {
+    const match = /^(\S+)\s+refs\/tags\/(v[^\s]+)\^\{\}$/.exec(line);
+    if (match && match[1] === head && RELEASE_TAG.test(match[2])) return match[2];
   }
-  return tag;
+  throw new Error("No release tag found for this Hecate checkout. Install a tagged GitHub release with a Hecate helper.");
 }
 
 async function releaseFile(url: string, limit: number, signal?: AbortSignal): Promise<Buffer> {
