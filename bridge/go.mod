@@ -4,7 +4,7 @@ go 1.25.5
 
 require (
 	github.com/the-dreaming/go-llama v0.1.0
-	github.com/the-dreaming/lucien v0.3.0
+	github.com/the-dreaming/lucien v0.4.0
 )
 
 require (
