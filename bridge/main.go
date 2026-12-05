@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"path/filepath"
 
@@ -117,6 +118,12 @@ func main() {
 	directory := os.Args[1]
 	cfg := config.DefaultDecisionConfig()
 	cfg.ContextSize = decisionContextSize
+	if allowDownload {
+		if err := prepareCachedModel(context.Background(), directory, http.DefaultClient); err != nil {
+			fmt.Fprintln(os.Stderr, "Laya model download failed:", err)
+			os.Exit(1)
+		}
+	}
 	if !allowDownload {
 		if err := verifyCachedModel(directory, cfg); err != nil {
 			fmt.Fprintln(os.Stderr, "Laya model cache is not ready:", err)
