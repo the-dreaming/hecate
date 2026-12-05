@@ -6,13 +6,24 @@ A Pi package that registers the `hecate/auto` virtual model. It uses a local Lay
 
 ## Installation
 
-Install a tagged GitHub release that includes the Hecate helper (for example, `v0.2.0` once published):
+Install the `stable` channel, which follows manually promoted releases:
 
 ```sh
-pi install git:github.com/the-dreaming/hecate@v0.2.0
+pi install git:github.com/the-dreaming/hecate@stable
 ```
 
-Tagged releases keep the extension and its helper on matching versions. Run `pi list` to inspect installed packages. Pinned tags do not advance automatically; install a newer tag and rerun setup to upgrade.
+To follow each newly published release automatically when running `pi update --extensions`, install the `latest` channel instead:
+
+```sh
+pi install git:github.com/the-dreaming/hecate@latest
+```
+
+- **`stable`** follows releases manually promoted through the **Promote stable** workflow.
+- **`latest`** follows every release published through the **Release** workflow.
+
+Both channels point to tagged release commits, keeping the extension and its helper on matching versions. You can also pin a specific tag such as `@v0.2.0`. Run `pi list` to inspect installed packages.
+
+To update a channel installation, run `pi update --extensions` and then `/reload` in an open Pi session. After an update, run `/hecate setup` to approve and install the helper for the new release; your existing model configuration remains until you confirm a replacement. Pinned tags do not advance with updates; install a newer tag to upgrade.
 
 The helper is published for macOS and Linux on ARM64 and x64. The Linux builds target Ubuntu 24.04. No Go installation or C/C++ toolchain is needed to use a release.
 
@@ -25,10 +36,10 @@ In an already-open Pi session, run `/reload`. Then:
 
 ## Uninstallation
 
-Remove the GitHub package from Pi using the same source used to install it. For example, for the pinned release above:
+Remove the GitHub package from Pi using the same source used to install it. For example, for the stable channel:
 
 ```sh
-pi remove git:github.com/the-dreaming/hecate@v0.2.0
+pi remove git:github.com/the-dreaming/hecate@stable
 ```
 
 Use `pi list` to find the configured source if needed.
@@ -79,7 +90,9 @@ The classifier can miss consequential tasks or misjudge workload, especially whe
 
 ## Releases
 
-Run the **Release** GitHub Actions workflow on `main` to publish a stable release. The first release requires the `explicit` option and a version such as `v0.1.0`; subsequent releases may use `patch`, `minor`, or an explicit higher version. The workflow runs tests, builds platform-specific Hecate helpers, generates `checksums.txt`, creates an annotated Git tag, and publishes the binaries with the GitHub release. Git tags are the release version source; `package.json` remains at `0.0.0`.
+Run the **Release** GitHub Actions workflow on `main` to publish a release. The first release requires the `explicit` option and a version such as `v0.1.0`; subsequent releases may use `patch`, `minor`, or an explicit higher version. The workflow runs tests, builds platform-specific Hecate helpers, generates `checksums.txt`, creates an annotated Git tag, and publishes the binaries with the GitHub release. After publication, it advances `latest` to the tagged commit. Each release must use a distinct commit so that Hecate can identify its matching helper.
+
+Run the **Promote stable** workflow on `main` with a published version tag to move `stable` to that release. The workflow checks that the release is neither a draft nor a prerelease and has all helper binaries and checksums; it also supports rolling back to an earlier release. Git tags are the release version source; `package.json` remains at `0.0.0`.
 
 ## Development
 

@@ -1,0 +1,55 @@
+name: Promote stable
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Published release tag to promote (for example, v0.2.0)
+        type: string
+        required: true
+
+permissions:
+  contents: write
+
+concurrency:
+  group: promote-stable
+  cancel-in-progress: false
+
+jobs:
+  promote:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    env:
+      VERSION: ${{ inputs.version }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Check out main and all tags
+        uses: actions/checkout@v4
+        env:
+          GIT_DEFAULT_HASH: sha256
+        with:
+          fetch-depth: 0
+      - name: Validate release
+        run: |
+          set -euo pipefail
+          [[ "$VERSION" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] || { echo 'Expected a stable version tag.' >&2; exit 1; }
+          git rev-parse --verify "refs/tags/$VERSION^{commit}" >/dev/null
+          release="$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$VERSION")"
+          jq -e '.draft == false and .prerelease == false' <<< "$release" >/dev/null || {
+            echo "The release is missing or is a draft/prerelease: $VERSION" >&2
+            exit 1
+          }
+          for asset in checksums.txt hecate-decider-darwin-{arm64,x64} hecate-decider-linux-{arm64,x64}; do
+            jq -e --arg asset "$asset" 'any(.assets[]?; .name == $asset)' <<< "$release" >/dev/null || {
+              echo "Missing release asset: $asset" >&2
+              echo 'Available assets:' >&2
+              jq -r '.assets[]?.name // empty' <<< "$release" >&2
+              exit 1
+            }
+          done
+      - name: Promote release to stable
+        run: |
+          set -euo pipefail
+          current="$(git ls-remote origin refs/heads/stable | awk '{print $1}')"
+          commit="$(git rev-parse "refs/tags/$VERSION^{commit}")"
+          git push --force-with-lease="refs/heads/stable:$current" origin "$commit:refs/heads/stable"
