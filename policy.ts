@@ -1,6 +1,7 @@
 import type { Api, Message, Model } from "@earendil-works/pi-ai";
 import type { ModelRoute, ModelRouteRequest } from "@earendil-works/pi-coding-agent";
 import { modelKey, physicalModels, type RouterConfiguration, type Tier } from "./configuration.ts";
+import type { Decider } from "./decider.ts";
 
 export interface RouterState {
   tier: Tier;
@@ -20,33 +21,16 @@ export interface Assessment {
 
 type RoutingRequest = ModelRouteRequest<RouterState>;
 
-const RISK_PATTERN = /\b(arquitetura|architecture|seguranca|security|vulnerab\w*|race condition|deadlock|concorrencia|distributed|distribuid\w*|criptograf\w*|cryptograph\w*|root cause|causa raiz|producao|production|migra\w*|refator\w*|refactor\w*)\b/;
-const CORRECTION_PATTERN = /\b(nao funcionou|ainda (falha|quebra|nao)|tente (de novo|novamente)|regressao|still (fails|broken)|try again)\b/;
-const COMPLEX_PATTERN = /\b(multiplos arquivos|varios arquivos|multi.file|end.to.end|trade.?offs|plano detalhado|analise profunda|deep review)\b/;
-const FOLLOW_UP_PATTERN = /^(sim|ok|pode|continue|continua|prossiga|faca isso|yes|go ahead|do it)[.!\s]*$/;
-const GREETING_PATTERN = /^(oi|ola|bom dia|boa tarde|boa noite|hello|hi|obrigad[oa]|valeu|thanks)[!.,\s]*$/;
-const SIMPLE_PATTERN = /^(traduza|translate|resuma|summarize|o que (e|significa)|what is|qual (e|o comando)|explique brevemente)\b/;
 const RETRY_PATTERN = /429|rate.?limit|overload|capacity|503|502|504|temporar|timeout|timed out|model.*(unavailable|not found)|context.*(exceed|overflow|long)|too many tokens|prompt.*too long/i;
 
-function normalizeText(text: string): string {
-  return text.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim();
-}
-
-export function assess(text: string, level: string, previousTier?: Tier): Assessment {
-  const normalized = normalizeText(text);
-  if (level === "high") return { tier: "deep", why: "perfil de qualidade escolhido em /thinking" };
-  if (previousTier && FOLLOW_UP_PATTERN.test(normalized)) {
-    return { tier: previousTier, why: "continuation of the previous task" };
-  }
-  if (CORRECTION_PATTERN.test(normalized)) return { tier: "deep", why: "correction after a previous attempt" };
-  if (RISK_PATTERN.test(normalized) || COMPLEX_PATTERN.test(normalized) || text.length > 6000) {
-    return { tier: "deep", why: "complexidade, risco ou pedido extenso" };
-  }
-  if (level === "low") return { tier: "quick", why: "perfil econômico" };
-  if (text.length < 1200 && (GREETING_PATTERN.test(normalized) || SIMPLE_PATTERN.test(normalized))) {
-    return { tier: "quick", why: "simple conversation or text transformation request" };
-  }
-  return { tier: "balanced", why: "standard task" };
+export async function assess(text: string, decider: Decider, signal?: AbortSignal): Promise<Assessment> {
+  signal?.throwIfAborted();
+  if (!text.trim()) return { tier: "balanced", why: "no text to classify" };
+  const result = await decider.decide(text, signal);
+  signal?.throwIfAborted();
+  if ("tooLong" in result) return { tier: "deep", why: "request exceeds Hecate's input limit" };
+  if (result.highImpact) return { tier: "deep", why: "Hecate identified a high-impact task" };
+  return { tier: result.tier, why: "Hecate classified the workload" };
 }
 
 function lastUserText(messages: readonly Message[]): string {
@@ -67,12 +51,12 @@ function tierOrder(tier: Tier): Tier[] {
   return ["balanced", "deep", "quick"];
 }
 
-function assessmentForRequest(request: RoutingRequest): Assessment {
+async function assessmentForRequest(request: RoutingRequest, decider: Decider): Promise<Assessment> {
   if (request.reason === "direct") return { tier: "balanced", why: "internal request" };
   if (request.reason === "retry" && request.state) {
     return { tier: request.state.tier, why: "fallback after recoverable failure" };
   }
-  return assess(lastUserText(request.messages), request.thinkingLevel, request.state?.tier);
+  return assess(lastUserText(request.messages), decider, request.signal);
 }
 
 function availableModels(configuration: RouterConfiguration, context: RoutingContext): Model<Api>[] {
@@ -116,26 +100,29 @@ function compatibleModels(
     : { candidates: compatible, contextFiltered: false };
 }
 
-export function chooseRoute(
+export async function chooseRoute(
   request: RoutingRequest,
   context: RoutingContext,
   configuration: RouterConfiguration,
-): ModelRoute<RouterState> {
+  decider: Decider,
+): Promise<ModelRoute<RouterState>> {
   request.signal?.throwIfAborted();
   const available = availableModels(configuration, context);
   if (!available.length) throw new Error("hecate/auto: no configured models are available. Run /hecate setup or /login.");
   const sticky = request.failed ?? request.previous;
   const recoverable = request.reason === "retry" && RETRY_PATTERN.test(request.failed?.message.errorMessage ?? "");
-  const stickyAvailable = sticky && available.some(model => modelKey(model) === modelKey(sticky.model));
+  const stickyAvailable = sticky && available.some(model => modelKey(model) === modelKey(sticky.model) &&
+    (!containsImages(request.messages) || model.input.includes("image")));
   if (request.reason !== "user" && sticky && stickyAvailable && !recoverable) {
     return { model: sticky.model, thinkingLevel: sticky.thinkingLevel ?? "medium", state: request.state };
   }
-  const assessment = assessmentForRequest(request);
   const excluded = excludedModels(request, recoverable);
   const compatible = compatibleModels(available, request, excluded, context.getContextUsage()?.tokens ?? 0);
+  if (!compatible.candidates.length) throw new Error("hecate/auto: no configured compatible alternatives. Run /hecate setup or select another model.");
+  const assessment = await assessmentForRequest(request, decider);
   const selection = selectCandidate(compatible.candidates, configuration, assessment.tier, request.previous?.model);
-  const why = assessment.why + (compatible.contextFiltered ? "; verificou janela de contexto" : "") +
-    (selection.warm ? "; reaproveita modelo anterior" : "");
+  const why = assessment.why + (compatible.contextFiltered ? "; checked context window" : "") +
+    (selection.warm ? "; reusing the previous model" : "");
   const thinkingLevel = selection.tier === "quick" ? "low" : selection.tier === "deep" ? "high" : "medium";
   return { model: selection.model, thinkingLevel, state: { tier: selection.tier, why, excluded } };
 }
