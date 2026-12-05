@@ -32,14 +32,14 @@ jobs:
       version: ${{ steps.version.outputs.version }}
     steps:
       - name: Check out main and all tags
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
         env:
           GIT_DEFAULT_HASH: sha256
         with:
           fetch-depth: 0
 
       - name: Set up Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v5
         with:
           node-version: 22
 
@@ -74,25 +74,34 @@ jobs:
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
   build:
+    name: Build ${{ matrix.os }}-${{ matrix.arch }}
     needs: version
     strategy:
       fail-fast: false
       matrix:
         include:
           - runner: macos-15
-            platform: darwin-arm64
+            os: darwin
+            arch: arm64
+            binary-arch: arm64
           - runner: macos-15-intel
-            platform: darwin-x64
+            os: darwin
+            arch: amd64
+            binary-arch: x64
           - runner: ubuntu-24.04-arm
-            platform: linux-arm64
+            os: linux
+            arch: arm64
+            binary-arch: arm64
           - runner: ubuntu-24.04
-            platform: linux-x64
+            os: linux
+            arch: amd64
+            binary-arch: x64
     runs-on: ${{ matrix.runner }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         env:
           GIT_DEFAULT_HASH: sha256
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v6
         with:
           go-version-file: bridge/go.mod
           cache-dependency-path: bridge/go.sum
@@ -104,12 +113,12 @@ jobs:
         run: brew install cmake pkgconf
       - name: Build and test the Lucien helper
         env:
-          ASSET: hecate-decider-${{ matrix.platform }}
+          ASSET: hecate-decider-${{ matrix.os }}-${{ matrix.binary-arch }}
         run: bash scripts/build-bridge.sh "dist/$ASSET"
       - uses: actions/upload-artifact@v4
         with:
-          name: hecate-decider-${{ matrix.platform }}
-          path: dist/hecate-decider-${{ matrix.platform }}
+          name: hecate-decider-${{ matrix.os }}-${{ matrix.binary-arch }}
+          path: dist/hecate-decider-${{ matrix.os }}-${{ matrix.binary-arch }}
           if-no-files-found: error
 
   publish:
@@ -122,7 +131,7 @@ jobs:
       GH_TOKEN: ${{ github.token }}
     steps:
       - name: Check out the release commit
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
         env:
           GIT_DEFAULT_HASH: sha256
         with:
