@@ -7,6 +7,7 @@ import { promisify } from "node:util";
 
 const RELEASES = "https://github.com/the-dreaming/hecate/releases/download";
 const MAX_BINARY_BYTES = 64 * 1024 * 1024;
+const DOWNLOAD_TIMEOUT_MS = 10 * 60_000;
 const git = promisify(execFile);
 
 export interface BridgeInstall {
@@ -40,13 +41,15 @@ export async function releaseTag(packageDirectory: string): Promise<string> {
 }
 
 async function releaseFile(url: string, limit: number, signal?: AbortSignal): Promise<Buffer> {
-  const timeout = AbortSignal.timeout(120_000);
-  const response = await fetch(url, { signal: signal ? AbortSignal.any([timeout, signal]) : timeout });
-  if (!response.ok || !response.body) throw new Error(`Cannot download ${url} (HTTP ${response.status}).`);
-  const reader = response.body.getReader();
-  const chunks: Buffer[] = [];
-  let bytes = 0;
+  const timeout = AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS);
+  const downloadSignal = signal ? AbortSignal.any([timeout, signal]) : timeout;
+  let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
   try {
+    const response = await fetch(url, { signal: downloadSignal });
+    if (!response.ok || !response.body) throw new Error(`Cannot download ${url} (HTTP ${response.status}).`);
+    reader = response.body.getReader();
+    const chunks: Buffer[] = [];
+    let bytes = 0;
     for (;;) {
       const { value, done } = await reader.read();
       if (done) return Buffer.concat(chunks, bytes);
@@ -54,8 +57,13 @@ async function releaseFile(url: string, limit: number, signal?: AbortSignal): Pr
       if (bytes > limit) throw new Error(`Release file exceeds the download size limit: ${url}`);
       chunks.push(Buffer.from(value));
     }
+  } catch (error) {
+    if (timeout.aborted && !signal?.aborted) {
+      throw new Error(`Timed out downloading Hecate release file after ${DOWNLOAD_TIMEOUT_MS / 60_000} minutes: ${url}`, { cause: error });
+    }
+    throw error;
   } finally {
-    await reader.cancel().catch(() => {});
+    await reader?.cancel().catch(() => {});
   }
 }
 
