@@ -6,13 +6,21 @@ A Pi package that registers the `hecate/auto` virtual model. It classifies each 
 
 ## Installation
 
-From this project's root, run:
+Install a specific release from GitHub (recommended for reproducible installations):
 
 ```sh
-pi install "$PWD"
+pi install git:github.com/the-dreaming/hecate@v0.1.0
 ```
 
-Pi records the project's absolute path in its global settings and loads files from here without copying them. Keep the project at this path. To install only for this project, use `pi install -l "$PWD"` and trust the project when prompted. Run `pi list` to inspect installed packages.
+Replace `v0.1.0` with an existing release tag. Pinned tags do not advance automatically; install a newer tag to upgrade.
+
+Alternatively, install without a tag to follow the repository's default reference:
+
+```sh
+pi install git:github.com/the-dreaming/hecate
+```
+
+Run `pi list` to inspect installed packages and `pi update --extensions` to update unpinned Git-based packages.
 
 In an already-open Pi session, run `/reload`. Then:
 
@@ -23,19 +31,15 @@ In an already-open Pi session, run `/reload`. Then:
 
 ## Uninstallation
 
-To remove the global installation, run:
+Remove the GitHub package from Pi using the same source used to install it. For example, for the pinned release above:
 
 ```sh
-./uninstall.sh
+pi remove git:github.com/the-dreaming/hecate@v0.1.0
 ```
 
-To remove a local installation, run the script from the project where it was installed:
+Use `pi list` to find the configured source if needed.
 
-```sh
-/caminho/absoluto/para/hecate/uninstall.sh -l
-```
-
-The script uses `pi remove` and does not delete Hecate's files or the configuration saved in `<agent-dir>/hecate.json`. Remove the configuration separately if desired. Run `/reload` in any open Pi session after uninstalling.
+This does not delete the configuration saved in `<agent-dir>/hecate.json`. Remove the configuration separately if desired. Run `/reload` in any open Pi session after uninstalling.
 
 ## Setup
 
@@ -81,6 +85,10 @@ Classification is approximate and limited to Portuguese and English words and pa
 ```
 
 `test` does not call the API or simulate context, availability, or images. `status` reports only the loaded instance; persisted session responses identify the physical models actually used.
+
+## Releases
+
+Run the **Release** GitHub Actions workflow on `main` to publish a stable release. The first release requires the `explicit` option and a version such as `v0.1.0`; subsequent releases may use `patch`, `minor`, or an explicit higher version. The workflow runs tests, creates an annotated Git tag, and publishes a GitHub release. Git tags are the release version source; `package.json` remains at `0.0.0`.
 
 ## Development
 
